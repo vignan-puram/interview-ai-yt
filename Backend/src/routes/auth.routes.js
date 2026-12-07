@@ -1,39 +1,13 @@
-const { Router } = require('express')
-const authController = require("../controllers/auth.controller")
-const authMiddleware = require("../middlewares/auth.middleware")
+const { Router } = require("express")
+const controller = require("../controllers/auth.controller")
+const { authUser } = require("../middlewares/auth.middleware")
+const rateLimit = require("../middlewares/rate-limit")
 
 const authRouter = Router()
-
-/**
- * @route POST /api/auth/register
- * @description Register a new user
- * @access Public
- */
-authRouter.post("/register", authController.registerUserController)
-
-
-/**
- * @route POST /api/auth/login
- * @description login user with email and password
- * @access Public
- */
-authRouter.post("/login", authController.loginUserController)
-
-
-/**
- * @route GET /api/auth/logout
- * @description clear token from user cookie and add the token in blacklist
- * @access public
- */
-authRouter.get("/logout", authController.logoutUserController)
-
-
-/**
- * @route GET /api/auth/get-me
- * @description get the current logged in user details
- * @access private
- */
-authRouter.get("/get-me", authMiddleware.authUser, authController.getMeController)
-
+const authLimit = rateLimit({ limit: 18, windowMs: 15 * 60_000 })
+authRouter.post("/register", authLimit, controller.registerUserController)
+authRouter.post("/login", authLimit, controller.loginUserController)
+authRouter.post("/logout", controller.logoutUserController)
+authRouter.get("/get-me", authUser, controller.getMeController)
 
 module.exports = authRouter

@@ -1,42 +1,18 @@
-const express = require("express")
-const authMiddleware = require("../middlewares/auth.middleware")
-const interviewController = require("../controllers/interview.controller")
-const upload = require("../middlewares/file.middleware")
+const { Router } = require("express")
+const { authUser } = require("../middlewares/auth.middleware")
+const { requireDemoRegion } = require("../middlewares/demo-access")
+const rateLimit = require("../middlewares/rate-limit")
+const controller = require("../controllers/interview.controller")
 
-const interviewRouter = express.Router()
+const interviewRouter = Router()
+const accountLimit = rateLimit({ limit: 8, windowMs: 3_600_000, key: req => req.user.id })
+const globalLimit = rateLimit({ limit: 20, windowMs: 60_000, key: () => "gemini" })
 
-
-
-/**
- * @route POST /api/interview/
- * @description generate new interview report on the basis of user self description,resume pdf and job description.
- * @access private
- */
-interviewRouter.post("/", authMiddleware.authUser, upload.single("resume"), interviewController.generateInterViewReportController)
-
-/**
- * @route GET /api/interview/report/:interviewId
- * @description get interview report by interviewId.
- * @access private
- */
-interviewRouter.get("/report/:interviewId", authMiddleware.authUser, interviewController.getInterviewReportByIdController)
-
-
-/**
- * @route GET /api/interview/
- * @description get all interview reports of logged in user.
- * @access private
- */
-interviewRouter.get("/", authMiddleware.authUser, interviewController.getAllInterviewReportsController)
-
-
-/**
- * @route GET /api/interview/resume/pdf
- * @description generate resume pdf on the basis of user self description, resume content and job description.
- * @access private
- */
-interviewRouter.post("/resume/pdf/:interviewReportId", authMiddleware.authUser, interviewController.generateResumePdfController)
-
-
+interviewRouter.use(authUser)
+interviewRouter.get("/scenarios", controller.getScenariosController)
+interviewRouter.get("/", controller.getAllInterviewReportsController)
+interviewRouter.get("/report/:interviewId", controller.getInterviewReportByIdController)
+interviewRouter.post("/", requireDemoRegion, accountLimit, globalLimit, controller.generateInterViewReportController)
+interviewRouter.post("/resume/pdf/:interviewReportId", requireDemoRegion, accountLimit, globalLimit, controller.generateResumePdfController)
 
 module.exports = interviewRouter

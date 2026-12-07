@@ -3,114 +3,87 @@ const { z } = require("zod")
 const { zodToJsonSchema } = require("zod-to-json-schema")
 const puppeteer = require("puppeteer")
 
-const ai = new GoogleGenAI({
-    apiKey: process.env.GOOGLE_GENAI_API_KEY
+const ai = new GoogleGenAI({ apiKey: process.env.GOOGLE_GENAI_API_KEY })
+const model = "gemini-3.1-flash-lite"
+
+const question = z.object({ question: z.string().min(1), intention: z.string().min(1), answer: z.string().min(1) })
+const reportSchema = z.object({
+    matchScore: z.number().min(0).max(100),
+    technicalQuestions: z.array(question).min(1),
+    behavioralQuestions: z.array(question).min(1),
+    skillGaps: z.array(z.object({ skill: z.string(), severity: z.enum(["low", "medium", "high"]) })),
+    preparationPlan: z.array(z.object({ day: z.number().int().positive(), focus: z.string().min(1), tasks: z.array(z.string()).min(1) })).min(1)
+})
+const resumeSchema = z.object({
+    summary: z.string().min(1).max(800),
+    skills: z.array(z.string().min(1).max(80)).min(1).max(12),
+    highlights: z.array(z.string().min(1).max(300)).min(1).max(8)
 })
 
-
-const interviewReportSchema = z.object({
-    matchScore: z.number().describe("A score between 0 and 100 indicating how well the candidate's profile matches the job describe"),
-    technicalQuestions: z.array(z.object({
-        question: z.string().describe("The technical question can be asked in the interview"),
-        intention: z.string().describe("The intention of interviewer behind asking this question"),
-        answer: z.string().describe("How to answer this question, what points to cover, what approach to take etc.")
-    })).describe("Technical questions that can be asked in the interview along with their intention and how to answer them"),
-    behavioralQuestions: z.array(z.object({
-        question: z.string().describe("The technical question can be asked in the interview"),
-        intention: z.string().describe("The intention of interviewer behind asking this question"),
-        answer: z.string().describe("How to answer this question, what points to cover, what approach to take etc.")
-    })).describe("Behavioral questions that can be asked in the interview along with their intention and how to answer them"),
-    skillGaps: z.array(z.object({
-        skill: z.string().describe("The skill which the candidate is lacking"),
-        severity: z.enum([ "low", "medium", "high" ]).describe("The severity of this skill gap, i.e. how important is this skill for the job and how much it can impact the candidate's chances")
-    })).describe("List of skill gaps in the candidate's profile along with their severity"),
-    preparationPlan: z.array(z.object({
-        day: z.number().describe("The day number in the preparation plan, starting from 1"),
-        focus: z.string().describe("The main focus of this day in the preparation plan, e.g. data structures, system design, mock interviews etc."),
-        tasks: z.array(z.string()).describe("List of tasks to be done on this day to follow the preparation plan, e.g. read a specific book or article, solve a set of problems, watch a video etc.")
-    })).describe("A day-wise preparation plan for the candidate to follow in order to prepare for the interview effectively"),
-    title: z.string().describe("The title of the job for which the interview report is generated"),
-})
-
-async function generateInterviewReport({ resume, selfDescription, jobDescription }) {
-
-
-    const prompt = `Generate an interview report for a candidate with the following details:
-                        Resume: ${resume}
-                        Self Description: ${selfDescription}
-                        Job Description: ${jobDescription}
-`
-
+async function generateStructured(instructions, scenario, schema) {
     const response = await ai.models.generateContent({
-        model: "gemini-3-flash-preview",
-        contents: prompt,
+        model,
+        contents: `${instructions}\nFictional scenario: ${JSON.stringify(scenario)}`,
         config: {
+            httpOptions: { timeout: 40_000 },
             responseMimeType: "application/json",
-            responseSchema: zodToJsonSchema(interviewReportSchema),
+            responseJsonSchema: zodToJsonSchema(schema, { $refStrategy: "none" })
         }
     })
-
-    return JSON.parse(response.text)
-
-
+    return schema.parse(JSON.parse(response.text))
 }
 
-
-
-async function generatePdfFromHtml(htmlContent) {
-    const browser = await puppeteer.launch()
-    const page = await browser.newPage();
-    await page.setContent(htmlContent, { waitUntil: "networkidle0" })
-
-    const pdfBuffer = await page.pdf({
-        format: "A4", margin: {
-            top: "20mm",
-            bottom: "20mm",
-            left: "15mm",
-            right: "15mm"
-        }
-    })
-
-    await browser.close()
-
-    return pdfBuffer
+function generateInterviewReport(scenario) {
+    return generateStructured(
+        "Write an interview preparation report for this fictional candidate. Give a 0–100 match score, four technical and three behavioral questions with intent and sample answers, skill gaps, and a three-day preparation plan.",
+        scenario,
+        reportSchema
+    )
 }
 
-async function generateResumePdf({ resume, selfDescription, jobDescription }) {
+function escapeHtml(text) {
+    return text.replace(/[&<>"']/g, character => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+    })[character])
+}
 
-    const resumePdfSchema = z.object({
-        html: z.string().describe("The HTML content of the resume which can be converted to PDF using any library like puppeteer")
-    })
+function resumeHtml(scenario, resume) {
+    return `<!doctype html><html lang="en"><meta charset="utf-8"><title>Sample résumé</title>
+    <style>body{font:11pt/1.5 Arial,sans-serif;color:#19212e}h1{font-size:24pt;margin:0}h2{font-size:13pt;border-bottom:1px solid #ccc}small{color:#555}</style>
+    <small>Fictional sample résumé</small><h1>${escapeHtml(scenario.candidate)}</h1>
+    <p>${escapeHtml(scenario.title)}</p><h2>Summary</h2><p>${escapeHtml(resume.summary)}</p>
+    <h2>Skills</h2><p>${resume.skills.map(escapeHtml).join(", ")}</p>
+    <h2>Experience highlights</h2><ul>${resume.highlights.map(item => `<li>${escapeHtml(item)}</li>`).join("")}</ul></html>`
+}
 
-    const prompt = `Generate resume for a candidate with the following details:
-                        Resume: ${resume}
-                        Self Description: ${selfDescription}
-                        Job Description: ${jobDescription}
+let rendering = false
 
-                        the response should be a JSON object with a single field "html" which contains the HTML content of the resume which can be converted to PDF using any library like puppeteer.
-                        The resume should be tailored for the given job description and should highlight the candidate's strengths and relevant experience. The HTML content should be well-formatted and structured, making it easy to read and visually appealing.
-                        The content of resume should be not sound like it's generated by AI and should be as close as possible to a real human-written resume.
-                        you can highlight the content using some colors or different font styles but the overall design should be simple and professional.
-                        The content should be ATS friendly, i.e. it should be easily parsable by ATS systems without losing important information.
-                        The resume should not be so lengthy, it should ideally be 1-2 pages long when converted to PDF. Focus on quality rather than quantity and make sure to include all the relevant information that can increase the candidate's chances of getting an interview call for the given job description.
-                    `
-
-    const response = await ai.models.generateContent({
-        model: "gemini-3-flash-preview",
-        contents: prompt,
-        config: {
-            responseMimeType: "application/json",
-            responseSchema: zodToJsonSchema(resumePdfSchema),
-        }
-    })
-
-
-    const jsonContent = JSON.parse(response.text)
-
-    const pdfBuffer = await generatePdfFromHtml(jsonContent.html)
-
-    return pdfBuffer
-
+async function generateResumePdf(scenario) {
+    if (rendering) throw Object.assign(new Error("PDF generation busy"), { status: 503 })
+    rendering = true
+    let browser
+    try {
+        const resume = await generateStructured(
+            "Summarize the fictional candidate for a résumé tailored to the role. Use only experience and skills present in the profile. Do not invent credentials or add contact information. Return concise plain text.",
+            scenario,
+            resumeSchema
+        )
+        browser = await puppeteer.launch({
+            args: process.env.NODE_ENV === "production" ? ["--no-sandbox", "--disable-dev-shm-usage"] : [],
+            timeout: 15_000
+        })
+        const page = await browser.newPage()
+        await page.setJavaScriptEnabled(false)
+        await page.setOfflineMode(true)
+        await page.setContent(resumeHtml(scenario, resume), { waitUntil: "load", timeout: 10_000 })
+        return Buffer.from(await page.pdf({
+            format: "A4",
+            margin: { top: "18mm", right: "17mm", bottom: "18mm", left: "17mm" },
+            timeout: 15_000
+        }))
+    } finally {
+        try { await browser?.close() } finally { rendering = false }
+    }
 }
 
 module.exports = { generateInterviewReport, generateResumePdf }

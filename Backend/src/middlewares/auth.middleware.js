@@ -1,43 +1,21 @@
 const jwt = require("jsonwebtoken")
-const tokenBlacklistModel = require("../models/blacklist.model")
-
-
+const { isValidObjectId } = require("mongoose")
+const blacklist = require("../models/blacklist.model")
 
 async function authUser(req, res, next) {
-
     const token = req.cookies.token
-
-    if (!token) {
-        return res.status(401).json({
-            message: "Token not provided."
-        })
-    }
-
-    const isTokenBlacklisted = await tokenBlacklistModel.findOne({
-        token
-    })
-
-    if (isTokenBlacklisted) {
-        return res.status(401).json({
-            message: "token is invalid"
-        })
-    }
-
+    let decoded
     try {
-        const decoded = jwt.verify(token, process.env.JWT_SECRET)
-
-        req.user = decoded
-
-        next()
-
-    } catch (err) {
-
-        return res.status(401).json({
-            message: "Invalid token."
-        })
+        decoded = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ["HS256"] })
+    } catch (error) {
+        if (!(error instanceof jwt.JsonWebTokenError)) throw error
+        return res.status(401).json({ message: "Sign in to continue." })
     }
-
+    if (!isValidObjectId(decoded.id) || await blacklist.exists({ token })) {
+        return res.status(401).json({ message: "Sign in to continue." })
+    }
+    req.user = decoded
+    next()
 }
-
 
 module.exports = { authUser }

@@ -65,7 +65,7 @@ $font-stack:     system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Robot
 
     &__body {
         display: flex;
-        min-height: 520px;
+        min-height: 230px;
     }
 
     &__footer {
@@ -370,4 +370,20 @@ $font-stack:     system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Robot
             color: $text-primary;
         }
     }
+}
+
+.demo-select {
+    display: block;
+    width: 100%;
+    padding: 0.75rem;
+    margin: 0.5rem 0 1rem;
+    border: 1px solid $border-color;
+    border-radius: 0.4rem;
+    background: $bg-input;
+    color: $text-primary;
+}
+
+.generate-btn:disabled {
+    cursor: default;
+    opacity: 0.65;
 }

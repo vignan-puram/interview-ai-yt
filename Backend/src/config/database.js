@@ -1,17 +1,6 @@
 const mongoose = require("mongoose")
 
-
-
-async function connectToDB() {
-
-    try {
-        await mongoose.connect(process.env.MONGO_URI)
-
-        console.log("Connected to Database")
-    }
-    catch (err) {
-        console.log(err)
-    }
-}
-
-module.exports = connectToDB
+module.exports = () => mongoose.connect(process.env.MONGO_URI, {
+    serverSelectionTimeoutMS: 10_000,
+    maxPoolSize: 5
+})

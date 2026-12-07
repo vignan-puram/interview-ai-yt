@@ -1,98 +1,63 @@
-const pdfParse = require("pdf-parse")
+const { isValidObjectId } = require("mongoose")
 const { generateInterviewReport, generateResumePdf } = require("../services/ai.service")
-const interviewReportModel = require("../models/interviewReport.model")
+const reports = require("../models/interviewReport.model")
+const { scenarios, findScenario } = require("../config/demo-scenarios")
 
+function getScenariosController(_req, res) {
+    res.json({ scenarios: Object.entries(scenarios).map(([id, scenario]) => ({ id, ...scenario })) })
+}
 
-
-
-/**
- * @description Controller to generate interview report based on user self description, resume and job description.
- */
 async function generateInterViewReportController(req, res) {
-
-    const resumeContent = await (new pdfParse.PDFParse(Uint8Array.from(req.file.buffer))).getText()
-    const { selfDescription, jobDescription } = req.body
-
-    const interViewReportByAi = await generateInterviewReport({
-        resume: resumeContent.text,
-        selfDescription,
-        jobDescription
-    })
-
-    const interviewReport = await interviewReportModel.create({
-        user: req.user.id,
-        resume: resumeContent.text,
-        selfDescription,
-        jobDescription,
-        ...interViewReportByAi
-    })
-
-    res.status(201).json({
-        message: "Interview report generated successfully.",
-        interviewReport
-    })
-
-}
-
-/**
- * @description Controller to get interview report by interviewId.
- */
-async function getInterviewReportByIdController(req, res) {
-
-    const { interviewId } = req.params
-
-    const interviewReport = await interviewReportModel.findOne({ _id: interviewId, user: req.user.id })
-
-    if (!interviewReport) {
-        return res.status(404).json({
-            message: "Interview report not found."
-        })
+    const { scenarioId, adult } = req.body ?? {}
+    const scenario = findScenario(scenarioId)
+    if (!scenario || adult !== true) {
+        return res.status(400).json({ message: "Choose a demo scenario and confirm you are 18 or older." })
     }
-
-    res.status(200).json({
-        message: "Interview report fetched successfully.",
-        interviewReport
+    const result = await generateInterviewReport(scenario)
+    const interviewReport = await reports.create({
+        ...result,
+        title: scenario.title,
+        scenarioId,
+        user: req.user.id,
+        resume: scenario.resume,
+        jobDescription: scenario.jobDescription
     })
+    res.status(201).json({ interviewReport })
 }
 
+async function findOwnedReport(id, user) {
+    return isValidObjectId(id) ? reports.findOne({ _id: id, user }) : null
+}
 
-/** 
- * @description Controller to get all interview reports of logged in user.
- */
+async function getInterviewReportByIdController(req, res) {
+    const interviewReport = await findOwnedReport(req.params.interviewId, req.user.id)
+    if (!interviewReport) return res.status(404).json({ message: "Interview report not found." })
+    res.json({ interviewReport })
+}
+
 async function getAllInterviewReportsController(req, res) {
-    const interviewReports = await interviewReportModel.find({ user: req.user.id }).sort({ createdAt: -1 }).select("-resume -selfDescription -jobDescription -__v -technicalQuestions -behavioralQuestions -skillGaps -preparationPlan")
-
-    res.status(200).json({
-        message: "Interview reports fetched successfully.",
-        interviewReports
-    })
+    const interviewReports = await reports.find({ user: req.user.id })
+        .sort({ createdAt: -1 })
+        .limit(50)
+        .select("title matchScore createdAt")
+    res.json({ interviewReports })
 }
 
-
-/**
- * @description Controller to generate resume PDF based on user self description, resume and job description.
- */
 async function generateResumePdfController(req, res) {
     const { interviewReportId } = req.params
+    const interviewReport = await findOwnedReport(interviewReportId, req.user.id)
+    if (!interviewReport) return res.status(404).json({ message: "Interview report not found." })
+    const scenario = findScenario(interviewReport.scenarioId)
+    if (!scenario) return res.status(422).json({ message: "PDF export is available for fictional demo reports." })
 
-    const interviewReport = await interviewReportModel.findById(interviewReportId)
-
-    if (!interviewReport) {
-        return res.status(404).json({
-            message: "Interview report not found."
-        })
-    }
-
-    const { resume, jobDescription, selfDescription } = interviewReport
-
-    const pdfBuffer = await generateResumePdf({ resume, jobDescription, selfDescription })
-
-    res.set({
-        "Content-Type": "application/pdf",
-        "Content-Disposition": `attachment; filename=resume_${interviewReportId}.pdf`
-    })
-
-    res.send(pdfBuffer)
+    const pdfBuffer = await generateResumePdf(scenario)
+    res.type("pdf").attachment(`resume_${interviewReportId}.pdf`).send(pdfBuffer)
 }
 
-module.exports = { generateInterViewReportController, getInterviewReportByIdController, getAllInterviewReportsController, generateResumePdfController }
+module.exports = {
+    getScenariosController,
+    generateInterViewReportController,
+    getInterviewReportByIdController,
+    getAllInterviewReportsController,
+    generateResumePdfController
+}
